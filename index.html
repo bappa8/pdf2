@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>PDF Tools</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<style>
+  body { background:#111; color:#eee; font-family:sans-serif; max-width:700px; margin:30px auto; padding:0 15px; }
+  h2 { color:#4af; }
+  .box { border:1px solid #333; border-radius:8px; padding:15px; margin-bottom:25px; }
+  .list div { background:#1a1a1a; padding:8px; margin:5px 0; border-radius:5px; cursor:grab; }
+  button { background:#28a745; color:#fff; border:none; padding:10px 20px; border-radius:5px; cursor:pointer; width:100%; margin-top:10px; }
+  input, select { background:#222; color:#eee; border:1px solid #444; padding:8px; border-radius:5px; }
+  small { color:#888; display:block; margin-top:8px; }
+  footer { text-align:center; padding:20px 0; border-top:1px solid #333; margin-top:10px; font-size:0.95em; color:orange; }
+</style>
+</head>
+<body>
+
+<div class="box">
+  <h2>🖼️ Image → PDF</h2>
+  <input type="file" id="imgs" accept="image/*" multiple>
+  <p>
+    Password: <input type="password" id="pwd" placeholder="optional">
+    Size:
+    <select id="size">
+      <option value="a4">A4</option>
+      <option value="fit">Fit image</option>
+    </select>
+  </p>
+  <div class="list" id="imgList"></div>
+  <button onclick="makePdf()">Convert to PDF</button>
+</div>
+
+<div class="box">
+  <h2>🔗 Merge PDFs</h2>
+  <input type="file" id="pdfs" accept="application/pdf" multiple>
+  <div class="list" id="pdfList"></div>
+  <button onclick="mergePdf()">Merge PDFs</button>
+  <small>Drag list items up/down to reorder.</small>
+</div>
+
+<footer>© Bappa Ghosh. All Rights Reserved.</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+
+function show(listEl, files){
+  listEl.innerHTML = files.map(f => '<div draggable="true">📄 ' + f.name + '</div>').join('');
+  const divs = listEl.querySelectorAll('div');
+  divs.forEach((div, i) => {
+    div.ondragstart = e => e.dataTransfer.setData('t', i);
+    div.ondragover  = e => e.preventDefault();
+    div.ondrop = e => {
+      e.preventDefault();
+      const from = +e.dataTransfer.getData('t');
+      if (from === i) return;
+      const [m] = files.splice(from, 1);
+      files.splice(i, 0, m);
+      show(listEl, files);
+    };
+  });
+}
+
+/* ---------- IMAGE → PDF ---------- */
+let imgs = [];
+$('imgs').onchange = e => {
+  imgs = Array.from(e.target.files);
+  show($('imgList'), imgs);
+};
+
+async function makePdf(){
+  if (!imgs.length) { alert('Select images first'); return; }
+  const opts = { unit:'pt', format:'a4' };
+  if ($('pwd').value) {
+    opts.encryption = {
+      userPassword: $('pwd').value,
+      ownerPassword: $('pwd').value,
+      userPermissions: ['print']
+    };
+  }
+  const pdf = new jspdf.jsPDF(opts);
+  for (let i = 0; i < imgs.length; i++) {
+    const url = await new Promise(res => {
+      const fr = new FileReader();
+      fr.onload = () => res(fr.result);
+      fr.readAsDataURL(imgs[i]);
+    });
+    const img = await new Promise(res => {
+      const im = new Image();
+      im.onload = () => res(im);
+      im.src = url;
+    });
+    if (i > 0) {
+      if ($('size').value === 'fit') {
+        pdf.addPage([img.width, img.height], img.width > img.height ? 'l' : 'p');
+      } else {
+        pdf.addPage();
+      }
+    }
+    const pw = pdf.internal.pageSize.getWidth();
+    const ph = pdf.internal.pageSize.getHeight();
+    const s = Math.min(pw / img.width, ph / img.height);
+    const iw = img.width * s, ih = img.height * s;
+    pdf.addImage(url, 'JPEG', (pw - iw) / 2, (ph - ih) / 2, iw, ih);
+  }
+  pdf.save('images.pdf');
+}
+
+/* ---------- MERGE PDFs ---------- */
+let pdfs = [];
+$('pdfs').onchange = e => {
+  pdfs = Array.from(e.target.files);
+  show($('pdfList'), pdfs);
+};
+
+async function mergePdf(){
+  if (!pdfs.length) { alert('Select PDF files first'); return; }
+  try {
+    const out = await PDFLib.PDFDocument.create();
+    for (const f of pdfs) {
+      const src = await PDFLib.PDFDocument.load(await f.arrayBuffer());
+      const pages = await out.copyPages(src, src.getPageIndices());
+      pages.forEach(p => out.addPage(p));
+    }
+    const bytes = await out.save();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type:'application/pdf' }));
+    a.download = 'merged.pdf';
+    a.click();
+  } catch (err) {
+    alert('Error: ' + err.message);
+  }
+}
+</script>
+</body>
+</html>
